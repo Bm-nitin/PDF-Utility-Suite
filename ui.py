@@ -74,6 +74,7 @@ from tkinter import colorchooser, messagebox, ttk
 
 import extract_engine
 import file_manager
+import image_compress_engine
 import images_to_pdf_engine
 import models
 import organize_engine
@@ -580,6 +581,7 @@ class MainWindow:
         self._pdf_to_images_import_in_progress = False
         self._pdf_to_images_queue: "queue.Queue[dict]" = queue.Queue()
         self.pdf_to_images_in_progress = False
+        self.image_compress_in_progress = False
         # Phase 24.1: tracks which page count the preview grid's items
         # currently reflect, so _update_pdf_to_images_feedback() only
         # rebuilds the grid's cards (destroy + recreate) when the
@@ -934,6 +936,7 @@ class MainWindow:
         self._build_watermark_workspace(self.workspace_container)
         self._build_images_to_pdf_workspace(self.workspace_container)
         self._build_pdf_to_images_workspace(self.workspace_container)
+        self._build_image_compress_workspace(self.workspace_container)
 
         self._select_tool(self.current_tool_id)
 
@@ -1062,7 +1065,7 @@ class MainWindow:
 
         title = tk.Label(
             nav,
-            text="PDF TOOLS",
+            text="TOOLS",
             font=("Segoe UI", 10, "bold"),
             bg=self._color(COLOR_CARD),
             fg=self._color(COLOR_TEXT_MUTED),
@@ -4740,6 +4743,140 @@ class MainWindow:
                 text=str(self.pdf_to_images_output_dir)
             )
 
+    def _build_image_compress_workspace(self, parent: tk.Widget) -> None:
+        self.image_compress_paths: List[Path] = []
+        self.image_compress_folder: Optional[Path] = None
+        self.image_compress_view = view = tk.Frame(parent, bg=self._color(COLOR_BG))
+        tool = tool_registry.IMAGE_COMPRESS
+        tk.Label(
+            view, text=tool.name.upper(), font=("Segoe UI", 19, "bold"),
+            bg=self._color(COLOR_BG), fg=self._color(COLOR_TEXT_PRIMARY),
+        ).pack(anchor="w")
+        tk.Label(
+            view, text=tool.description, bg=self._color(COLOR_BG), fg=self._color(COLOR_TEXT_SECONDARY),
+        ).pack(anchor="w", pady=(2, 18))
+
+        actions = tk.Frame(view, bg=self._color(COLOR_BG))
+        actions.pack(fill="x", pady=(0, 8))
+        self.image_compress_add_btn = ttk.Button(
+            actions, text="Add Images", style="Secondary.TButton", command=self._add_compress_images,
+        )
+        self.image_compress_add_btn.pack(side="left")
+        self.image_compress_remove_btn = ttk.Button(
+            actions, text="Remove Selected", style="Secondary.TButton", command=self._remove_compress_images,
+        )
+        self.image_compress_remove_btn.pack(side="left", padx=8)
+
+        file_list = tk.Frame(view, bg=self._color(COLOR_CARD))
+        file_list.pack(fill="x", pady=(0, 16))
+        scrollbar = ttk.Scrollbar(file_list, orient="vertical")
+        scrollbar.pack(side="right", fill="y")
+        self.image_compress_list = tk.Listbox(
+            file_list, height=7, font=("Segoe UI", 10), selectmode="extended", exportselection=False,
+            bg=self._color(COLOR_CARD), fg=self._color(COLOR_TEXT_PRIMARY), yscrollcommand=scrollbar.set,
+        )
+        self.image_compress_list.pack(fill="x", expand=True)
+        self.image_compress_list.bind("<<ListboxSelect>>", lambda _event: self._update_image_compress_controls())
+        scrollbar.configure(command=self.image_compress_list.yview)
+
+        tk.Label(
+            view, text=image_compress_engine.QUALITY_LABEL, bg=self._color(COLOR_BG),
+            fg=self._color(COLOR_TEXT_PRIMARY),
+        ).pack(anchor="w")
+        self.image_compress_quality = ttk.Combobox(view, values=image_compress_engine.QUALITY_CHOICES, width=8)
+        self.image_compress_quality.set(image_compress_engine.DEFAULT_QUALITY)
+        self.image_compress_quality.pack(anchor="w", pady=(4, 12))
+        self.image_compress_folder_btn = ttk.Button(
+            view, text="Choose Output Folder", style="Secondary.TButton", command=self._choose_image_compress_folder,
+        )
+        self.image_compress_folder_btn.pack(anchor="w")
+        self.image_compress_folder_label = tk.Label(
+            view, text="No output folder selected.", bg=self._color(COLOR_BG), fg=self._color(COLOR_TEXT_MUTED),
+            wraplength=560, justify="left",
+        )
+        self.image_compress_folder_label.pack(anchor="w", pady=(4, 12))
+        self.image_compress_run_btn = ttk.Button(
+            view, text="Compress Images", style="Primary.TButton", command=self._run_image_compress,
+        )
+        self.image_compress_run_btn.pack(anchor="w")
+        self.image_compress_status = tk.StringVar(value="Select images to get started.")
+        tk.Label(
+            view, textvariable=self.image_compress_status, bg=self._color(COLOR_BG),
+            fg=self._color(COLOR_TEXT_MUTED), wraplength=560, justify="left",
+        ).pack(anchor="w", pady=(10, 0))
+        self._update_image_compress_controls()
+
+    def _update_image_compress_controls(self) -> None:
+        ready = not self._any_operation_in_progress()
+        state = "normal" if ready else "disabled"
+        for widget in (self.image_compress_add_btn, self.image_compress_folder_btn,
+                       self.image_compress_quality, self.image_compress_list):
+            widget.configure(state=state)
+        self.image_compress_remove_btn.configure(
+            state="normal" if ready and self.image_compress_list.curselection() else "disabled",
+        )
+        self.image_compress_run_btn.configure(state="normal" if ready and self.image_compress_paths else "disabled")
+
+    def _add_compress_images(self) -> None:
+        pattern = " ".join(f"*{extension}" for extension in image_compress_engine.FORMATS)
+        paths = file_manager.select_image_files(self.root, pattern=pattern)
+        for path in paths:
+            path = path.resolve()
+            if path not in self.image_compress_paths:
+                self.image_compress_paths.append(path)
+                self.image_compress_list.insert("end", path.name)
+        if paths:
+            self.image_compress_status.set(f"{len(self.image_compress_paths)} images selected.")
+        self._update_image_compress_controls()
+
+    def _remove_compress_images(self) -> None:
+        for index in reversed(self.image_compress_list.curselection()):
+            del self.image_compress_paths[index]
+            self.image_compress_list.delete(index)
+        self.image_compress_status.set(f"{len(self.image_compress_paths)} images selected.")
+        self._update_image_compress_controls()
+
+    def _choose_image_compress_folder(self) -> None:
+        folder = file_manager.select_output_folder(self.root)
+        if folder is not None:
+            self.image_compress_folder = folder
+            self.image_compress_folder_label.configure(text=str(folder))
+
+    def _run_image_compress(self) -> None:
+        if self._any_operation_in_progress() or not self.image_compress_paths:
+            return
+        if self.image_compress_folder is None:
+            self._choose_image_compress_folder()
+        if self.image_compress_folder is None:
+            return
+
+        self.image_compress_in_progress = True
+        self._set_controls_enabled(False)
+        self.image_compress_status.set("Compressing images…")
+        future = pdf_worker.submit(
+            image_compress_engine.compress_images, self.image_compress_paths.copy(),
+            self.image_compress_folder, self.image_compress_quality.get(),
+        )
+
+        def finish() -> None:
+            if not future.done():
+                self.root.after(80, finish)
+                return
+            self.image_compress_in_progress = False
+            self._set_controls_enabled(True)
+            try:
+                result = future.result()
+            except (pdf_engine.PDFEngineError, OSError) as exc:
+                self.image_compress_status.set(str(exc))
+                return
+            messages = []
+            if result["paths"]:
+                before, after = map(models.format_file_size, result["sizes"])
+                messages.append(f"Saved {len(result['paths'])} files. {before} → {after}")
+            self.image_compress_status.set("\n".join(messages + result["notices"] + result["errors"]))
+
+        self.root.after(80, finish)
+
     def _select_tool(self, tool_id: str) -> None:
         """Switches the workspace to show the given tool. Unknown tool
         ids are a safe no-op -- selecting a tool that doesn't exist
@@ -4763,6 +4900,7 @@ class MainWindow:
         self.watermark_view.pack_forget()
         self.images_to_pdf_view.pack_forget()
         self.pdf_to_images_view.pack_forget()
+        self.image_compress_view.pack_forget()
         self.coming_soon_view.pack_forget()
 
         if tool_id == "merge_compress":
@@ -4789,6 +4927,8 @@ class MainWindow:
             self.images_to_pdf_view.pack(fill="both", expand=True, padx=28, pady=24)
         elif tool_id == "pdf_to_images":
             self.pdf_to_images_view.pack(fill="both", expand=True, padx=28, pady=24)
+        elif tool_id == "image_compress":
+            self.image_compress_view.pack(fill="both", expand=True, padx=28, pady=24)
         else:
             # Covers every coming_soon tool, and defensively covers a
             # future "available" tool that doesn't have its own
@@ -5108,7 +5248,7 @@ class MainWindow:
         Watermark's own controls -- Phase 21, Images -> PDF's own
         controls -- Phase 22, and PDF -> Images' own controls -- Phase
         23)
-        agrees on for "is anything running right now" across all twelve
+        agrees on for "is anything running right now" across all
         tool workspaces. This controls when users can start another
         operation. The shared PDF worker serializes PyMuPDF access,
         including thumbnail renders.
@@ -5140,6 +5280,7 @@ class MainWindow:
             or self.images_to_pdf_in_progress
             or self._pdf_to_images_import_in_progress
             or self.pdf_to_images_in_progress
+            or self.image_compress_in_progress
         )
 
     def _assert_main_thread(self) -> None:
@@ -5486,6 +5627,7 @@ class MainWindow:
         running right now".
         """
         state = "normal" if enabled else "disabled"
+        self._update_image_compress_controls()
         self.select_files_btn.configure(state=state)
         self.add_more_btn.configure(state=state)
         self.clear_all_btn.configure(state=state)

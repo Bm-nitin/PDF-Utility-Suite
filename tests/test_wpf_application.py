@@ -87,6 +87,7 @@ $window.Top = -20000
 $files = $env:PDF_WPF_TEST_FILES | ConvertFrom-Json
 
 function Choose-SavePath([string]$suggestion) { return $files.output }
+function Choose-Folder { return $files.compressed }
 
 function Open-UpdateLink([string]$url) { $qaState.OpenedUrl = $url }
 
@@ -132,7 +133,7 @@ $qa.Add_Tick({
     if (-not $ui.Ready -or $ui.Busy) { return }
     switch ($qaState.Step) {
         0 {
-            if ($ui.States.Count -ne 12 -or $ui.Active.Tool.id -ne 'merge_compress') {
+            if ($ui.States.Count -ne 13 -or $ui.Active.Tool.id -ne 'merge_compress') {
                 throw 'The application did not register all twelve tools.'
             }
             foreach ($id in $ui.States.Keys) {
@@ -228,6 +229,23 @@ $qa.Add_Tick({
             if ($ui.Active.Rows.Count -ne 3 -or $ui.Active.Rows[2].Name -ne 'Résumé.pdf') {
                 throw 'Settings navigation lost the imported file order.'
             }
+            QA-Import 'image_compress' $files.images
+            $qaState.Step = 9
+        }
+        9 {
+            if ($ui.Active.Rows.Count -ne 2) { throw $StatusText.Text }
+            if ((Can-Reorder) -or $MoveUp.Visibility -ne 'Collapsed' -or
+                $ui.Active.Rows[0].DragHandle -ne 'Hidden' -or $RemoveFile.Visibility -ne 'Visible') {
+                throw 'The image compressor did not display a removable image batch.'
+            }
+            $RunAction.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+            $qaState.Step = 10
+        }
+        10 {
+            if ($StatusText.Text -notlike '*Saved 2 files*' -or -not [IO.File]::Exists(
+                [IO.Path]::Combine($files.compressed, 'blue_compressed.png'))) {
+                throw "Image compression failed. $($StatusText.Text)"
+            }
             $qa.Stop()
             $window.Close()
         }
@@ -247,7 +265,9 @@ def test_wpf_window_bridge_and_animated_tool_lists(tmp_path, monkeypatch, isolat
     images = [tmp_path / "blue.png", tmp_path / "red.png"]
     for path in images:
         with Image.new("RGB", (40, 32), path.stem) as image:
-            image.save(path)
+            image.save(path, compress_level=0)
+    compressed = tmp_path / "compressed"
+    compressed.mkdir()
     output = tmp_path / "merged.pdf"
     releases = "https://github.com/Bm-nitin/PDF-Utility-Suite/releases"
     release_page = f"{releases}/tag/v2.0.0"
@@ -255,7 +275,7 @@ def test_wpf_window_bridge_and_animated_tool_lists(tmp_path, monkeypatch, isolat
     setup_url = f"{releases}/download/v2.0.0/PDF-Utility-Suite-Setup-2.0.0.exe"
     log_file = tmp_path / "PDFUtilitySuite" / "Logs" / "app.txt"
     monkeypatch.setenv("PDF_WPF_TEST_FILES", json.dumps(
-        {"merge": pdfs, "images": images, "output": output, "release": release_page,
+        {"merge": pdfs, "images": images, "output": output, "release": release_page, "compressed": compressed,
          "download": download_url, "setup": setup_url, "log": log_file}, default=str,
     ))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))

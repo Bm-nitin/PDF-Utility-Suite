@@ -90,7 +90,8 @@ function New-State($tool) {
 
 function Can-Reorder {
     return (-not $ui.Busy -and -not $ui.Settings -and
-            $null -ne $ui.Active -and $ui.Active.Tool.source -in @('files', 'images', 'reorder_pages'))
+            $null -ne $ui.Active -and $ui.Active.Tool.id -ne 'image_compress' -and
+            $ui.Active.Tool.source -in @('files', 'images', 'reorder_pages'))
 }
 
 function Set-ToolStatus([string]$message) {
@@ -127,7 +128,8 @@ function Update-Controls {
     $Activity.Visibility = if ($busy) { 'Visible' } else { 'Collapsed' }
     $EmptyQueue.Visibility = if ($state.Rows.Count) { 'Collapsed' } else { 'Visible' }
     $EmptyQueue.Text = if ($sourceMode -eq 'images') { 'No images selected' } else { 'No PDFs selected' }
-    $MoveUp.Visibility = $MoveDown.Visibility = if ($filesView -or $sourceMode -eq 'reorder_pages') {
+    $MoveUp.Visibility = $MoveDown.Visibility = if ($state.Tool.id -ne 'image_compress' -and
+            ($filesView -or $sourceMode -eq 'reorder_pages')) {
         'Visible'
     } else { 'Collapsed' }
     $MoveUp.IsEnabled = $reorder -and $index -gt 0
@@ -331,7 +333,7 @@ function Build-Options {
         $show.Add_Unchecked({ Set-PasswordVisibility $false })
         [void]$Options.Children.Add($show)
     }
-    if ($ui.Active.Tool.id -eq 'pdf_to_images') {
+    if ($ui.Active.Tool.id -in @('pdf_to_images', 'image_compress')) {
         $folder = New-OptionButton 'Choose output folder…'
         $folder.HorizontalAlignment = 'Left'
         $folder.Add_Click({
@@ -450,7 +452,8 @@ function Receive-Files($result, $state) {
         $row.PageCount = [int]$info.page_count
         $row.Encrypted = [bool]$info.is_encrypted
         $row.TypeLabel = if ($state.Tool.source -eq 'images') { 'IMG' } else { 'PDF' }
-        $row.DragHandle = if ($state.Tool.source -in @('files','images')) { 'Visible' } else { 'Hidden' }
+        $row.DragHandle = if ($state.Tool.id -ne 'image_compress' -and
+                $state.Tool.source -in @('files','images')) { 'Visible' } else { 'Hidden' }
         if ($state.Tool.source -eq 'images') { $row.PreviewKind = 'image' }
         $state.Sources.Add($row)
         if ($state.Tool.source -in @('reorder_pages', 'select_pages')) {
@@ -540,7 +543,7 @@ function Begin-Operation {
         $destination = $state.OutputFolder
         if (-not $destination) { $destination = Choose-Folder }
         if (-not $destination) { return }
-        if ($state.Tool.id -eq 'pdf_to_images') {
+        if ($state.Tool.id -in @('pdf_to_images', 'image_compress')) {
             $state.OutputFolder = $destination
             Update-OutputFolder
         }
@@ -634,6 +637,7 @@ function Receive-Message($message) {
                 $after = Format-FileSize $result.sizes[1]
                 $messages += "$before → $after"
             }
+            $messages += @($result.notices | Where-Object { $_ })
             $messages += @($result.errors | Where-Object { $_ })
             Set-ToolStatus ($messages -join " `n")
             foreach ($secret in $ui.Passwords) {
@@ -706,7 +710,9 @@ $AddFiles.Add_Click({
     $dialog = [Microsoft.Win32.OpenFileDialog]::new()
     $dialog.CheckFileExists = $true
     $dialog.Multiselect = $state.Tool.source -in @('files', 'images')
-    $dialog.Filter = if ($state.Tool.source -eq 'images') {
+    $dialog.Filter = if ($state.Tool.id -eq 'image_compress') {
+        'Images (*.jpg;*.jpeg;*.png;*.webp)|*.jpg;*.jpeg;*.png;*.webp'
+    } elseif ($state.Tool.source -eq 'images') {
         'Images (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.webp'
     } else { 'PDF documents (*.pdf)|*.pdf' }
     if ($dialog.ShowDialog($window) -ne $true) { return }

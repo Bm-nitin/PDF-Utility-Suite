@@ -171,6 +171,14 @@ PDF_TO_IMAGES = Tool(
     category="create",
 )
 
+IMAGE_COMPRESS = Tool(
+    id="image_compress",
+    name="Image Compressor",
+    description="Save smaller JPEG, PNG, and WebP copies. PNG compression is lossless.",
+    status=STATUS_AVAILABLE,
+    category="compress",
+)
+
 _ALL_TOOLS: List[Tool] = [
     MERGE_COMPRESS,
     SPLIT,
@@ -184,6 +192,7 @@ _ALL_TOOLS: List[Tool] = [
     WATERMARK,
     IMAGES_TO_PDF,
     PDF_TO_IMAGES,
+    IMAGE_COMPRESS,
 ]
 
 # Fail loudly and immediately at import time if a future edit ever

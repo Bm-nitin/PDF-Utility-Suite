@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 import pymupdf
 import pytest
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -174,6 +175,27 @@ def test_every_registered_tool_can_be_selected_without_error(window):
 
     window._select_tool("merge_compress")
     window.root.update()
+
+
+def test_image_compressor_saves_an_image_from_the_workspace(window, tmp_path, monkeypatch):
+    source = tmp_path / "sample.png"
+    with Image.new("RGB", (64, 48), "navy") as image:
+        image.save(source, compress_level=0)
+    monkeypatch.setattr("file_manager.select_image_files", lambda *args, **kwargs: [source])
+    monkeypatch.setattr("file_manager.select_output_folder", lambda parent: tmp_path)
+
+    window._select_tool("image_compress")
+    window.root.update()
+    assert window.image_compress_view.winfo_ismapped()
+    window.image_compress_add_btn.invoke()
+    window.image_compress_run_btn.invoke()
+
+    deadline = time.monotonic() + 5
+    while window.image_compress_in_progress and time.monotonic() < deadline:
+        window.root.update()
+        time.sleep(0.02)
+    assert "Saved 1" in window.image_compress_status.get()
+    assert (tmp_path / "sample_compressed.png").stat().st_size < source.stat().st_size
 
 
 # ---------------------------------------------------------------------------

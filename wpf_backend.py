@@ -11,6 +11,7 @@ import app_logging
 from config import APP_NAME, APP_VERSION, COMPRESSION_PRESETS
 import extract_engine
 import file_manager
+import image_compress_engine
 import images_to_pdf_engine
 from models import format_file_size
 import organize_engine
@@ -122,6 +123,10 @@ TOOLS = {
         field("quality", "JPEG quality (%)", pdf_to_images_engine.DEFAULT_JPEG_QUALITY, kind="editable",
               choices=pdf_to_images_engine.JPEG_QUALITY_CHOICES, when={"format": "jpeg"}),
     )),
+    "image_compress": ("images", "folder", "Compress images", (
+        field("quality", image_compress_engine.QUALITY_LABEL, image_compress_engine.DEFAULT_QUALITY,
+              kind="editable", choices=image_compress_engine.QUALITY_CHOICES),
+    )),
 }
 
 
@@ -144,17 +149,19 @@ def describe() -> dict:
 
 def inspect_inputs(tool: str, paths: list[str], existing: list[str], progress: Callable) -> dict:
     rows, errors, duplicates = [], [], []
-    seen = {Path(path).resolve() for path in existing} if tool == "merge_compress" else set()
+    deduplicate = tool in ("merge_compress", "image_compress")
+    seen = {Path(path).resolve() for path in existing} if deduplicate else set()
     for index, path in enumerate(map(Path, paths), 1):
         progress(f"Reading file {index} of {len(paths)}")
         try:
-            if tool == "merge_compress":
+            if deduplicate:
                 resolved = path.resolve()
                 if resolved in seen:
                     duplicates.append(path.name)
                     continue
-            if tool == "images_to_pdf":
-                info = images_to_pdf_engine.get_image_info(path)
+            if tool in ("images_to_pdf", "image_compress"):
+                engine = image_compress_engine if tool == "image_compress" else images_to_pdf_engine
+                info = engine.get_image_info(path)
                 info["details"] = f"{info['width']} × {info['height']}"
             else:
                 read = unlock_engine.get_source_info if tool == "unlock" else pdf_engine.get_pdf_info
@@ -162,7 +169,7 @@ def inspect_inputs(tool: str, paths: list[str], existing: list[str], progress: C
                 pages = info["page_count"]
                 info["details"] = "1 page" if pages == 1 else f"{pages} pages"
             rows.append(dict(info, size_label=format_file_size(info["size"])))
-            if tool == "merge_compress":
+            if deduplicate:
                 seen.add(resolved)
         except (pdf_engine.PDFEngineError, OSError) as exc:
             errors.append(f"{path.name} — {exc}")
@@ -237,6 +244,8 @@ def execute(tool: str, paths: list[Path], destination: Path | None, options: dic
             paths, destination, options["page_size"], options["margin"], progress,
         )
         return {"paths": [output]}
+    if tool == "image_compress":
+        return image_compress_engine.compress_images(paths, destination, options["quality"], progress)
 
     source = paths[0]
     if tool == "unlock":
